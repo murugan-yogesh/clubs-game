@@ -274,23 +274,22 @@ function cardEl(card, opts={}){
   return wrap;
 }
 
-// ---------- Storage (jsonstorage.net — public, no signup, documented CORS support) ----------
-const JS_BASE = 'https://api.jsonstorage.net/v1/json';
-const JS_NAMESPACE = 'clubs-game-app-ns-9f2k'; // fixed app-wide namespace, not sensitive
+// ---------- Storage (Firebase Realtime Database — REST API, no SDK needed) ----------
+const FIREBASE_DB = 'https://clubs-game-fe1d5-default-rtdb.firebaseio.com';
 
 async function createRoomBlob(initialState){
   let lastErr = null;
   for(let attempt=1; attempt<=3; attempt++){
     try{
-      const resp = await fetch(`${JS_BASE}/${JS_NAMESPACE}`, {
+      const resp = await fetch(`${FIREBASE_DB}/rooms.json`, {
         method:'POST',
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify(initialState)
       });
       if(!resp.ok) throw new Error('create failed, status ' + resp.status);
       const data = await resp.json();
-      if(!data.uri) throw new Error('no room id returned by storage service');
-      return data.uri.split('/').pop();
+      if(!data.name) throw new Error('no room id returned by storage service');
+      return data.name;
     } catch(e){ lastErr = e; }
     await new Promise(res=>setTimeout(res, 500*attempt));
   }
@@ -300,10 +299,10 @@ async function getFullState(code){
   let lastErr = null;
   for(let attempt=1; attempt<=3; attempt++){
     try{
-      const resp = await fetch(`${JS_BASE}/${JS_NAMESPACE}/${code}`);
-      if(resp.status===404) return null;
+      const resp = await fetch(`${FIREBASE_DB}/rooms/${code}.json`);
       if(!resp.ok) throw new Error('read failed, status ' + resp.status);
       const state = await resp.json();
+      if(state === null) return null;
       if(!state.hands) state.hands = {};
       return state;
     } catch(e){ lastErr = e; }
@@ -315,7 +314,7 @@ async function pushFullState(code, state){
   let lastErr = null;
   for(let attempt=1; attempt<=3; attempt++){
     try{
-      const resp = await fetch(`${JS_BASE}/${JS_NAMESPACE}/${code}`, {
+      const resp = await fetch(`${FIREBASE_DB}/rooms/${code}.json`, {
         method:'PUT',
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify(state)
@@ -368,7 +367,7 @@ async function renderDiagnostic(){
   const lines = [];
   function log(l){ lines.push(l); out.textContent = lines.join('\n'); }
 
-  log('Testing jsonstorage.net connectivity…');
+  log('Testing Firebase Realtime Database connectivity…');
   try{
     const id = await createRoomBlob({meta:{test:true}, hands:{}});
     log('create → got id: ' + id);
@@ -381,7 +380,7 @@ async function renderDiagnostic(){
     log('\n✓ Storage service is working. You can create/join games normally.');
   } catch(e){
     log('\n✗ Failed → ' + (e.message||e));
-    log('\nIf this fails, check your internet connection, or try again — jsonblob.com may be temporarily slow.');
+    log('\nIf this fails, check your internet connection, or double check the database URL and rules in the Firebase console.');
   }
 }
 
@@ -780,7 +779,7 @@ function startPolling(){
     if(meta.status==='lobby'){ renderLobby(meta); }
     else if(meta.status==='playing'){ renderGame(meta); }
     else if(meta.status==='roundEnd'){ renderRoundEnd(meta); }
-  }, 4000);
+  }, 2500);
 }
 function stopPolling(){ if(pollTimer) clearInterval(pollTimer); pollTimer=null; lastMetaHash=''; }
 
