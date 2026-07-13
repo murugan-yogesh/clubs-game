@@ -274,24 +274,25 @@ function cardEl(card, opts={}){
   return wrap;
 }
 
-// ---------- Storage (jsonblob.com — public, no signup, works from any device's browser) ----------
-const BLOB_BASE = 'https://jsonblob.com/api/jsonBlob';
+// ---------- Storage (jsonstorage.net — public, no signup, documented CORS support) ----------
+const JS_BASE = 'https://api.jsonstorage.net/v1/json';
+const JS_NAMESPACE = 'clubs-game-app-ns-9f2k'; // fixed app-wide namespace, not sensitive
 
 async function createRoomBlob(initialState){
   let lastErr = null;
   for(let attempt=1; attempt<=3; attempt++){
     try{
-      const resp = await fetch(BLOB_BASE, {
+      const resp = await fetch(`${JS_BASE}/${JS_NAMESPACE}`, {
         method:'POST',
-        headers:{'Content-Type':'application/json', 'Accept':'application/json'},
+        headers:{'Content-Type':'application/json'},
         body: JSON.stringify(initialState)
       });
       if(!resp.ok) throw new Error('create failed, status ' + resp.status);
-      const loc = resp.headers.get('Location');
-      if(!loc) throw new Error('no room id returned by storage service');
-      return loc.split('/').pop();
+      const data = await resp.json();
+      if(!data.uri) throw new Error('no room id returned by storage service');
+      return data.uri.split('/').pop();
     } catch(e){ lastErr = e; }
-    await new Promise(res=>setTimeout(res, 400*attempt));
+    await new Promise(res=>setTimeout(res, 500*attempt));
   }
   throw new Error('Could not create room: ' + (lastErr && lastErr.message || 'unknown error'));
 }
@@ -299,14 +300,14 @@ async function getFullState(code){
   let lastErr = null;
   for(let attempt=1; attempt<=3; attempt++){
     try{
-      const resp = await fetch(`${BLOB_BASE}/${code}`, {headers:{'Accept':'application/json'}});
+      const resp = await fetch(`${JS_BASE}/${JS_NAMESPACE}/${code}`);
       if(resp.status===404) return null;
       if(!resp.ok) throw new Error('read failed, status ' + resp.status);
       const state = await resp.json();
       if(!state.hands) state.hands = {};
       return state;
     } catch(e){ lastErr = e; }
-    await new Promise(res=>setTimeout(res, 400*attempt));
+    await new Promise(res=>setTimeout(res, 500*attempt));
   }
   throw new Error('Could not read game state: ' + (lastErr && lastErr.message || 'unknown error'));
 }
@@ -314,7 +315,7 @@ async function pushFullState(code, state){
   let lastErr = null;
   for(let attempt=1; attempt<=3; attempt++){
     try{
-      const resp = await fetch(`${BLOB_BASE}/${code}`, {
+      const resp = await fetch(`${JS_BASE}/${JS_NAMESPACE}/${code}`, {
         method:'PUT',
         headers:{'Content-Type':'application/json'},
         body: JSON.stringify(state)
@@ -322,7 +323,7 @@ async function pushFullState(code, state){
       if(!resp.ok) throw new Error('write failed, status ' + resp.status);
       return;
     } catch(e){ lastErr = e; }
-    await new Promise(res=>setTimeout(res, 400*attempt));
+    await new Promise(res=>setTimeout(res, 500*attempt));
   }
   throw new Error('Could not save game state: ' + (lastErr && lastErr.message || 'unknown error'));
 }
@@ -367,7 +368,7 @@ async function renderDiagnostic(){
   const lines = [];
   function log(l){ lines.push(l); out.textContent = lines.join('\n'); }
 
-  log('Testing jsonblob.com connectivity…');
+  log('Testing jsonstorage.net connectivity…');
   try{
     const id = await createRoomBlob({meta:{test:true}, hands:{}});
     log('create → got id: ' + id);
@@ -771,13 +772,15 @@ function startPolling(){
     if(!roomCode) return;
     const meta = await getMeta(roomCode);
     if(!meta) return;
-    const hash = JSON.stringify({s:meta.status, t:meta.currentTurnIndex, d:meta.discardPile.length, r:meta.round, rv: !!meta.reveal});
+    // don't poll away requests while it's my own turn — nothing changes until I act
+    if(meta.status==='playing' && isMyTurn(meta)) return;
+    const hash = JSON.stringify({s:meta.status, t:meta.currentTurnIndex, d:meta.discardPile.length, r:meta.round, rv: !!meta.reveal, p:meta.players.length});
     if(hash === lastMetaHash) return;
     lastMetaHash = hash;
     if(meta.status==='lobby'){ renderLobby(meta); }
     else if(meta.status==='playing'){ renderGame(meta); }
     else if(meta.status==='roundEnd'){ renderRoundEnd(meta); }
-  }, 2200);
+  }, 4000);
 }
 function stopPolling(){ if(pollTimer) clearInterval(pollTimer); pollTimer=null; lastMetaHash=''; }
 
