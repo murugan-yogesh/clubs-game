@@ -126,7 +126,7 @@
   .opp .cnt{font-size:10px; color:var(--muted);}
   .opp .score{font-family:'IBM Plex Mono',monospace; font-size:11px; color:var(--gold-bright);}
 
-  .center-table{flex:1; display:flex; align-items:center; justify-content:center; gap:26px; padding:10px 20px;}
+  .center-table{flex:1; display:flex; align-items:center; justify-content:center; gap:14px; padding:10px 14px; flex-wrap:wrap;}
   .pile{display:flex; flex-direction:column; align-items:center; gap:8px;}
   .pile .lbl{font-size:10px; text-transform:uppercase; letter-spacing:0.12em; color:var(--muted);}
 
@@ -588,6 +588,10 @@ async function renderGame(meta){
       <div class="turn-banner ${mine?'mine':'theirs'}">${mine? "Your turn" : currentPlayer(meta).name + "'s turn"}</div>
       <div class="center-table">
         <div class="pile">
+          <div class="lbl">Joker</div>
+          <div id="joker-card-slot"></div>
+        </div>
+        <div class="pile">
           <div class="lbl">Stock (${meta.stockCount})</div>
           <div class="stock-stack ${mine?'tap':''}" id="stock-pile">🂠</div>
         </div>
@@ -598,10 +602,12 @@ async function renderGame(meta){
       </div>
       <div class="log-strip">${meta.lastAction||''}</div>
       <div class="hand-zone">
+        <div class="lbl" style="text-align:center; margin-bottom:2px;">Your hand (${myHand.length} cards)</div>
         <div class="hand-fan" id="hand-fan"></div>
         <div class="action-row">
           <button class="btn btn-primary btn-sm" id="discard-btn" ${mine?'':'disabled'}>Discard selected</button>
           <button class="btn btn-danger btn-sm" id="show-btn" ${mine?'':'disabled'}>Show</button>
+          ${mine?'':'<button class="btn btn-ghost btn-sm" id="check-turn-btn">Check for my turn</button>'}
         </div>
       </div>
     </div>
@@ -613,11 +619,14 @@ async function renderGame(meta){
     <div class="opp ${currentPlayer(meta).id===p.id?'active':''}">
       <div class="p-avatar">${p.name[0].toUpperCase()}</div>
       <div class="name">${p.name}</div>
-      <div class="cnt">${(state.hands[p.id]||[]).length} cards</div>
+      <div class="cnt">🂠 ${(state.hands[p.id]||[]).length} cards</div>
       <div class="score">${p.totalScore} pts</div>
     </div>
   `).join('');
 
+  if(meta.jokerCardMeta){
+    document.getElementById('joker-card-slot').appendChild(cardEl(meta.jokerCardMeta, {wild:true}));
+  }
   document.getElementById('discard-top').appendChild(topDiscard ? cardEl(topDiscard) : (()=>{const d=document.createElement('div'); d.className='stock-stack'; d.textContent='—'; return d;})());
 
   const fan = document.getElementById('hand-fan');
@@ -639,6 +648,18 @@ async function renderGame(meta){
 
   document.getElementById('discard-btn').onclick = ()=>doDiscard(myHand, meta);
   document.getElementById('show-btn').onclick = ()=>doShow(meta);
+  const checkBtn = document.getElementById('check-turn-btn');
+  if(checkBtn){
+    checkBtn.onclick = async ()=>{
+      checkBtn.textContent = 'Checking…';
+      const fresh = await getMeta(roomCode);
+      if(fresh){
+        lastMetaHash = JSON.stringify({s:fresh.status, t:fresh.currentTurnIndex, d:fresh.discardPile.length, r:fresh.round, rv: !!fresh.reveal, p:fresh.players.length});
+        if(fresh.status==='playing') renderGame(fresh);
+        else if(fresh.status==='roundEnd') renderRoundEnd(fresh);
+      }
+    };
+  }
   const stockEl = document.getElementById('stock-pile');
   if(stockEl) stockEl.onclick = ()=>{ if(mine) showToast('Discard first — then a card is drawn automatically if needed'); };
 }
@@ -773,22 +794,28 @@ async function nextRound(){
   renderGame(meta);
 }
 
+async function pollOnce(){
+  if(!roomCode) return;
+  const meta = await getMeta(roomCode);
+  if(!meta) return;
+  if(meta.status==='playing' && isMyTurn(meta)) return;
+  const hash = JSON.stringify({s:meta.status, t:meta.currentTurnIndex, d:meta.discardPile.length, r:meta.round, rv: !!meta.reveal, p:meta.players.length});
+  if(hash === lastMetaHash) return;
+  lastMetaHash = hash;
+  if(meta.status==='lobby'){ renderLobby(meta); }
+  else if(meta.status==='playing'){ renderGame(meta); }
+  else if(meta.status==='roundEnd'){ renderRoundEnd(meta); }
+}
+// mobile browsers pause setInterval when the tab is backgrounded/screen locked —
+// force an immediate refresh the moment the person comes back
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') pollOnce(); });
+window.addEventListener('focus', pollOnce);
+window.addEventListener('pageshow', pollOnce);
+
 // ---------- Polling ----------
 function startPolling(){
   stopPolling();
-  pollTimer = setInterval(async ()=>{
-    if(!roomCode) return;
-    const meta = await getMeta(roomCode);
-    if(!meta) return;
-    // don't poll away requests while it's my own turn — nothing changes until I act
-    if(meta.status==='playing' && isMyTurn(meta)) return;
-    const hash = JSON.stringify({s:meta.status, t:meta.currentTurnIndex, d:meta.discardPile.length, r:meta.round, rv: !!meta.reveal, p:meta.players.length});
-    if(hash === lastMetaHash) return;
-    lastMetaHash = hash;
-    if(meta.status==='lobby'){ renderLobby(meta); }
-    else if(meta.status==='playing'){ renderGame(meta); }
-    else if(meta.status==='roundEnd'){ renderRoundEnd(meta); }
-  }, 1500);
+  pollTimer = setInterval(pollOnce, 1500);
 }
 function stopPolling(){ if(pollTimer) clearInterval(pollTimer); pollTimer=null; lastMetaHash=''; }
 
