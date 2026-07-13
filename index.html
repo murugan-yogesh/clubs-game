@@ -500,8 +500,9 @@ function renderLobby(meta){
       <p class="hint">Send this code to friends (WhatsApp, texts). They paste it into "Join a game" on their own phone.</p>
       <div class="player-list" id="player-list"></div>
       <div style="flex:1;"></div>
-      ${isHost ? `<button class="btn btn-primary" id="start-btn" ${meta.players.length<2?'disabled':''}>Start game (${meta.players.length} joined)</button>`
+      ${isHost ? `<button class="btn btn-primary" id="start-btn">Start game (${meta.players.length} joined)</button>`
                : `<div class="hint">Waiting for host to start…</div>`}
+      <button class="btn btn-ghost btn-sm" id="refresh-btn">Refresh player list</button>
       <button class="btn btn-ghost btn-sm" id="leave-btn">Leave</button>
     </div>
   `);
@@ -509,8 +510,16 @@ function renderLobby(meta){
   document.getElementById('copy-code').onclick = ()=>{
     navigator.clipboard.writeText(roomCode).then(()=>showToast('Code copied')).catch(()=>showToast('Could not copy — select and copy manually'));
   };
+  document.getElementById('refresh-btn').onclick = async ()=>{
+    const fresh = await getMeta(roomCode);
+    if(fresh) renderLobby(fresh);
+  };
   if(isHost){
-    document.getElementById('start-btn').onclick = ()=>startGame();
+    document.getElementById('start-btn').onclick = async ()=>{
+      const fresh = await getMeta(roomCode);
+      if(!fresh || fresh.players.length<2){ showToast('Need at least 2 players to start — ask your friend to join first'); if(fresh) renderLobby(fresh); return; }
+      startGame();
+    };
   }
   document.getElementById('leave-btn').onclick = ()=>{ stopPolling(); renderHome(); };
 }
@@ -779,7 +788,7 @@ function startPolling(){
     if(meta.status==='lobby'){ renderLobby(meta); }
     else if(meta.status==='playing'){ renderGame(meta); }
     else if(meta.status==='roundEnd'){ renderRoundEnd(meta); }
-  }, 2500);
+  }, 1500);
 }
 function stopPolling(){ if(pollTimer) clearInterval(pollTimer); pollTimer=null; lastMetaHash=''; }
 
